@@ -1,0 +1,1467 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0a0d14">
+<title>Lane-Change Counter</title>
+
+<!-- PWA: installable + offline -->
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="512x512" href="icons/icon-512.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Lane Counter">
+<style>
+  /* ============================================================
+     Lane-Change Traffic Counter
+     Mobile-first, high-contrast, large tap targets.
+     All state lives in JS; counters are derived from one event array.
+     ============================================================ */
+
+  :root {
+    --bg:          #0a0d14;
+    --bg-2:        #0d111b;
+    --surface:     #141a28;
+    --surface-2:   #1b2336;
+    --surface-3:   #232d45;
+    --border:      #29344e;
+    --border-soft: #1f2840;
+    --ink:         #eef2fb;
+    --ink-dim:     #9aa6c2;
+    --ink-faint:   #6a7691;
+
+    --accent:      #818cf8;   /* indigo */
+    --accent-2:    #6366f1;
+    --accent-glow: rgba(99,102,241,.45);
+
+    --ab:          #3b82f6;   /* direction A->B (blue) */
+    --ab-soft:     #11254a;
+    --ab-ink:      #bcd6ff;
+    --ba:          #f59e0b;   /* direction B->A (amber) */
+    --ba-soft:     #3a2705;
+    --ba-ink:      #ffdca1;
+
+    --ok:          #22c55e;
+    --danger:      #ef4444;
+    --warn:        #f59e0b;
+
+    --r-lg: 18px;
+    --r-md: 13px;
+    --r-sm: 10px;
+    --tap: 60px;
+
+    --shadow: 0 10px 30px rgba(0,0,0,.40);
+    --shadow-sm: 0 4px 14px rgba(0,0,0,.30);
+  }
+
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+  html, body {
+    margin: 0;
+    background:
+      radial-gradient(1200px 600px at 50% -10%, #12182a 0%, transparent 60%),
+      var(--bg);
+    background-attachment: fixed;
+    color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    font-size: 16px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+  }
+  body { padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
+
+  .wrap { max-width: 680px; margin: 0 auto; padding: 18px 16px 8px; }
+
+  h1 { font-size: 1.45rem; font-weight: 800; letter-spacing: -.02em; margin: 0; }
+  h2 { font-size: 1.05rem; font-weight: 700; margin: 0 0 4px; letter-spacing: -.01em; }
+  .lead { color: var(--ink-dim); margin: 4px 0 0; font-size: .95rem; }
+
+  .eyebrow {
+    font-size: .68rem; letter-spacing: .14em; text-transform: uppercase;
+    color: var(--accent); font-weight: 800;
+  }
+
+  label, .field-label {
+    display: block; font-weight: 700; margin: 0 0 8px;
+    font-size: .9rem; letter-spacing: .01em;
+  }
+  .field { margin: 18px 0; }
+
+  input[type="text"], input[type="number"], textarea {
+    width: 100%;
+    background: var(--bg-2);
+    color: var(--ink);
+    border: 1.5px solid var(--border);
+    border-radius: var(--r-md);
+    padding: 14px 15px;
+    font-size: 1.02rem;
+    min-height: 52px;
+    transition: border-color .15s, box-shadow .15s;
+  }
+  textarea { min-height: 86px; resize: vertical; line-height: 1.4; }
+  input:focus, textarea:focus {
+    outline: none; border-color: var(--accent);
+    box-shadow: 0 0 0 4px var(--accent-glow);
+  }
+  ::placeholder { color: var(--ink-faint); }
+
+  .hint  { font-size: .82rem; color: var(--ink-faint); margin: 7px 0 0; }
+  .req   { color: #fca5a5; }
+  .error {
+    color: #fecaca; background: rgba(239,68,68,.10);
+    border: 1px solid rgba(239,68,68,.35); border-radius: var(--r-sm);
+    padding: 0; max-height: 0; overflow: hidden; opacity: 0;
+    transition: max-height .2s, opacity .2s, padding .2s, margin .2s;
+    font-weight: 600; font-size: .9rem;
+  }
+  .error.show { max-height: 100px; opacity: 1; padding: 11px 13px; margin: 14px 0 0; }
+
+  /* ---- Buttons ------------------------------------------------ */
+  button {
+    font-family: inherit; font-size: 1rem; border: none;
+    border-radius: var(--r-md); color: var(--ink); cursor: pointer;
+    -webkit-user-select: none; user-select: none;
+    transition: transform .06s ease, filter .15s ease, background .15s ease, box-shadow .15s;
+  }
+  button:active { transform: scale(.985); }
+
+  .btn-primary {
+    width: 100%; min-height: var(--tap);
+    background: linear-gradient(135deg, var(--accent) 0%, var(--accent-2) 100%);
+    color: #fff; font-size: 1.12rem; font-weight: 800; letter-spacing: .01em;
+    margin-top: 8px; box-shadow: 0 8px 22px var(--accent-glow);
+  }
+  .btn-primary:active { filter: brightness(1.05); }
+
+  .btn-row { display: flex; gap: 10px; flex-wrap: wrap; }
+  .btn-row > button { flex: 1 1 0; min-height: 54px; }
+
+  .btn-add {
+    background: transparent; border: 1.5px dashed var(--border);
+    min-height: 50px; width: 100%; font-weight: 700; color: var(--ink-dim);
+  }
+  .btn-add:active { background: var(--surface-2); }
+  .btn-danger { background: rgba(239,68,68,.14); border: 1.5px solid rgba(239,68,68,.5); color: #fca5a5; font-weight: 800; }
+  .btn-undo   { background: var(--surface-2); border: 1.5px solid var(--border); color: var(--ink); font-weight: 800; }
+  .btn-csv    {
+    background: linear-gradient(135deg, var(--accent) 0%, var(--accent-2) 100%);
+    color: #fff; font-weight: 800; box-shadow: 0 6px 18px var(--accent-glow);
+  }
+
+  /* ---- Cards -------------------------------------------------- */
+  .card {
+    background: linear-gradient(180deg, var(--surface) 0%, var(--bg-2) 100%);
+    border: 1px solid var(--border-soft);
+    border-radius: var(--r-lg);
+    padding: 20px 18px;
+    margin: 18px 0;
+    box-shadow: var(--shadow-sm);
+  }
+
+  .notes {
+    background: var(--surface);
+    border: 1px solid var(--border-soft);
+    border-left: 4px solid var(--accent);
+    border-radius: var(--r-md);
+    padding: 15px 17px; margin: 18px 0; font-size: .9rem;
+  }
+  .notes h3 { margin: 0 0 9px; font-size: .82rem; letter-spacing: .12em; text-transform: uppercase; color: var(--accent); }
+  .notes ul { margin: 0; padding-left: 18px; color: var(--ink-dim); }
+  .notes li { margin: 7px 0; }
+  .notes strong { color: var(--ink); font-weight: 700; }
+
+  /* ---- Segmented control (counting mode) ---------------------- */
+  .segment {
+    display: flex; gap: 6px; padding: 6px;
+    background: var(--bg-2); border: 1.5px solid var(--border);
+    border-radius: var(--r-md);
+  }
+  .segment button {
+    flex: 1; min-height: 64px; background: transparent; color: var(--ink-dim);
+    border-radius: var(--r-sm); font-weight: 800; font-size: .98rem;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+    padding: 8px 6px; text-align: center;
+  }
+  .segment button .seg-sub { font-size: .72rem; font-weight: 600; color: var(--ink-faint); letter-spacing: 0; }
+  .segment button.active {
+    background: linear-gradient(135deg, var(--accent) 0%, var(--accent-2) 100%);
+    color: #fff; box-shadow: 0 6px 16px var(--accent-glow);
+  }
+  .segment button.active .seg-sub { color: rgba(255,255,255,.88); }
+
+  /* ---- Separator chooser (single mode) ------------------------ */
+  .chips { display: flex; flex-wrap: wrap; gap: 9px; }
+  .chip {
+    padding: 0 16px; min-height: 50px; border-radius: 999px;
+    background: var(--surface-2); border: 1.5px solid var(--border);
+    color: var(--ink-dim); font-weight: 800; font-size: .95rem;
+    display: inline-flex; align-items: center; gap: 6px;
+  }
+  .chip.active {
+    background: linear-gradient(135deg, var(--accent) 0%, var(--accent-2) 100%);
+    color: #fff; border-color: transparent; box-shadow: 0 5px 14px var(--accent-glow);
+  }
+  .collapse { overflow: hidden; transition: max-height .25s ease, opacity .2s ease, margin .2s ease; }
+  .collapse.closed { max-height: 0 !important; opacity: 0; margin-top: 0 !important; }
+
+  /* ---- Vehicle-type editor ------------------------------------ */
+  .vt-row { display: flex; gap: 9px; margin: 9px 0; align-items: center; }
+  .vt-row input { flex: 1 1 auto; }
+  .vt-remove {
+    flex: 0 0 auto; width: 52px; min-height: 52px;
+    background: var(--surface-2); border: 1.5px solid var(--border);
+    font-size: 1.25rem; font-weight: 800; color: #fca5a5; border-radius: var(--r-md);
+  }
+  .vt-remove:active { background: rgba(239,68,68,.16); }
+
+  /* ---- Lane-name editor --------------------------------------- */
+  .lane-row { display: flex; gap: 9px; margin: 9px 0; align-items: center; }
+  .lane-row input { flex: 1 1 auto; }
+  .lane-tag {
+    flex: 0 0 auto; min-width: 66px; height: 52px;
+    display: flex; align-items: center; justify-content: center;
+    background: var(--surface-2); border: 1.5px solid var(--border);
+    border-radius: var(--r-md); font-weight: 800; font-size: .8rem; color: var(--ink-dim);
+  }
+
+  /* ===== Counting screen ====================================== */
+  .appbar {
+    position: sticky; top: 0; z-index: 30;
+    background: rgba(12,16,26,.82);
+    -webkit-backdrop-filter: saturate(160%) blur(12px);
+    backdrop-filter: saturate(160%) blur(12px);
+    border-bottom: 1px solid var(--border);
+  }
+  .appbar-inner { max-width: 680px; margin: 0 auto; padding: 11px 16px; }
+  .appbar .area-text { font-size: 1.04rem; font-weight: 800; letter-spacing: -.01em; word-break: break-word; margin-top: 1px; }
+  .appbar .mode-line { font-size: .8rem; color: var(--ink-dim); margin-top: 3px; display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 5px;
+    background: var(--surface-2); border: 1px solid var(--border);
+    border-radius: 999px; padding: 2px 10px; font-size: .76rem; font-weight: 700; color: var(--ink-dim);
+  }
+  .pill.accent { background: rgba(99,102,241,.16); border-color: rgba(99,102,241,.45); color: #c7cbff; }
+
+  .totals {
+    display: flex; align-items: baseline; gap: 10px;
+    margin: 16px 0 6px; padding: 16px 18px;
+    background: linear-gradient(180deg, var(--surface) 0%, var(--bg-2) 100%);
+    border: 1px solid var(--border-soft); border-radius: var(--r-lg); box-shadow: var(--shadow-sm);
+  }
+  .totals .big { font-size: 2.3rem; font-weight: 900; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+  .totals .lbl { color: var(--ink-dim); font-weight: 600; font-size: .92rem; }
+
+  details.separator {
+    background: linear-gradient(180deg, var(--surface) 0%, var(--bg-2) 100%);
+    border: 1px solid var(--border-soft); border-radius: var(--r-lg);
+    margin: 16px 0; overflow: hidden; box-shadow: var(--shadow-sm);
+  }
+  details.separator > summary {
+    list-style: none; cursor: pointer; padding: 15px 17px;
+    background: var(--surface-2); font-weight: 800; font-size: 1.05rem;
+    display: flex; justify-content: space-between; align-items: center; gap: 10px;
+  }
+  details.separator > summary::-webkit-details-marker { display: none; }
+  details.separator > summary .sep-title { display: flex; align-items: baseline; gap: 9px; flex-wrap: wrap; }
+  details.separator > summary .sep-name { font-weight: 800; }
+  details.separator > summary .sep-num { font-size: .76rem; font-weight: 600; color: var(--ink-faint); }
+  details.separator > summary .chev { color: var(--ink-faint); transition: transform .2s; font-size: .9rem; }
+  details.separator[open] > summary .chev { transform: rotate(90deg); }
+  details.separator > summary .sub {
+    font-size: .8rem; color: var(--ink-dim); font-weight: 700;
+    background: var(--bg-2); border: 1px solid var(--border); border-radius: 999px; padding: 3px 11px;
+    font-variant-numeric: tabular-nums;
+  }
+  /* The two direction blocks sit side by side so both directions are
+     reachable without scrolling. Separators themselves stack vertically. */
+  .sep-body {
+    padding: 11px;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 9px;
+    align-items: start;
+  }
+
+  .dir-block { border-radius: var(--r-md); padding: 10px 9px; margin: 0; border: 1.5px solid transparent; min-width: 0; }
+  .dir-block.ab { background: linear-gradient(180deg, var(--ab-soft), transparent 140%); border-color: rgba(59,130,246,.4); }
+  .dir-block.ba { background: linear-gradient(180deg, var(--ba-soft), transparent 140%); border-color: rgba(245,158,11,.4); }
+  .dir-head { display: flex; align-items: center; gap: 8px; font-weight: 800; margin-bottom: 9px; font-size: .9rem; flex-wrap: wrap; }
+  .dir-head .dir-label { min-width: 0; }
+  .dir-head .dir-num {
+    margin-left: auto; font-size: .72rem; font-weight: 700; color: var(--ink-faint);
+    background: rgba(0,0,0,.22); border-radius: 999px; padding: 2px 8px;
+  }
+  .dir-head .arrow {
+    font-size: .95rem; line-height: 1; width: 28px; height: 28px; border-radius: 8px;
+    display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto;
+  }
+  .dir-block.ab .arrow { background: rgba(59,130,246,.22); color: var(--ab-ink); }
+  .dir-block.ba .arrow { background: rgba(245,158,11,.22); color: var(--ba-ink); }
+  .dir-block.ab .dir-head { color: var(--ab-ink); }
+  .dir-block.ba .dir-head { color: var(--ba-ink); }
+
+  /* Buttons fill the (now narrower) half-width column and adapt to device:
+     one column on a phone half, more on a tablet's wider half. */
+  .btn-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); gap: 8px; }
+
+  .count-btn {
+    min-height: 70px; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 2px;
+    background: var(--surface); border: 1.5px solid var(--border);
+    border-radius: var(--r-md); padding: 8px 6px; position: relative; overflow: hidden;
+  }
+  .dir-block.ab .count-btn { border-color: rgba(59,130,246,.45); }
+  .dir-block.ba .count-btn { border-color: rgba(245,158,11,.45); }
+  .count-btn .vt-name { font-size: .78rem; font-weight: 700; color: var(--ink-dim); text-align: center; line-height: 1.12; }
+  .count-btn .vt-count { font-size: 1.7rem; font-weight: 900; line-height: 1; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+  .dir-block.ab .count-btn .vt-count { color: #eaf2ff; }
+  .dir-block.ba .count-btn .vt-count { color: #fff3e0; }
+  .count-btn:active { transform: scale(.95); filter: brightness(1.18); }
+  .count-btn.flash::after {
+    content: ""; position: absolute; inset: 0; border-radius: inherit;
+    background: rgba(255,255,255,.20); animation: flash .35s ease-out;
+  }
+  @keyframes flash { from { opacity: 1; } to { opacity: 0; } }
+
+  /* On narrow phones the per-direction numeric pill (1→2) is dropped to keep
+     the side-by-side headers tidy — the direction name and the separator's
+     "Lane 1 / Lane 2" line still make direction unambiguous. */
+  @media (max-width: 479px) { .dir-head .dir-num { display: none; } }
+
+  .sticky-actions {
+    position: sticky; bottom: 0; z-index: 20;
+    margin-top: 20px; padding: 12px 0 calc(8px + env(safe-area-inset-bottom));
+    background: linear-gradient(0deg, var(--bg) 62%, transparent);
+  }
+
+  .toast {
+    position: fixed; left: 50%; bottom: 104px; transform: translateX(-50%) translateY(16px);
+    background: rgba(20,26,40,.96); color: #fff; padding: 11px 20px; border-radius: 999px;
+    font-weight: 700; font-size: .92rem; opacity: 0; pointer-events: none;
+    transition: opacity .2s, transform .2s; z-index: 60;
+    border: 1px solid var(--border); box-shadow: var(--shadow);
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+  details.help { margin: 16px 0; }
+  details.help > summary { cursor: pointer; font-weight: 700; color: var(--accent); padding: 8px 0; font-size: .92rem; }
+
+  /* ---- Assessor + shared-setup link --------------------------- */
+  .opt { color: var(--ink-faint); font-weight: 600; font-size: .82rem; }
+
+  .btn-install {
+    width: 100%; min-height: 52px; margin: 14px 0 4px; font-weight: 800;
+    background: var(--surface-2); border: 1.5px solid var(--accent); color: #c7cbff;
+  }
+  .btn-install:active { background: var(--surface-3); }
+
+  input:disabled, textarea:disabled { opacity: .6; cursor: not-allowed; }
+  .segment button:disabled { cursor: not-allowed; }
+
+  .share-banner {
+    background: rgba(99,102,241,.12);
+    border: 1px solid rgba(99,102,241,.45);
+    border-radius: var(--r-md);
+    padding: 14px 16px; margin: 0 0 18px;
+  }
+  .share-banner-title { font-weight: 800; margin-bottom: 4px; }
+  .share-banner p { color: var(--ink-dim); margin: 0; font-size: .9rem; }
+  .share-banner strong { color: var(--ink); }
+  .edit-setup-btn {
+    margin-top: 10px; background: transparent; border: 1px solid var(--border);
+    color: var(--ink-dim); min-height: 42px; padding: 0 14px; font-weight: 700; font-size: .85rem;
+  }
+
+  .share-section { margin-top: 18px; }
+  .share-divider {
+    display: flex; align-items: center; gap: 12px;
+    color: var(--ink-faint); font-size: .8rem; font-weight: 700; margin: 4px 0 14px;
+  }
+  .share-divider::before, .share-divider::after {
+    content: ""; flex: 1; height: 1px; background: var(--border);
+  }
+  .btn-share {
+    width: 100%; min-height: 52px; font-weight: 800;
+    background: var(--surface-2); border: 1.5px solid var(--accent); color: #c7cbff;
+  }
+  .btn-share:active { background: var(--surface-3); }
+  .btn-ghost {
+    background: var(--surface-2); border: 1.5px solid var(--border);
+    color: var(--ink); font-weight: 700; min-height: 52px; padding: 0 16px;
+  }
+  .share-link-wrap { display: flex; gap: 8px; margin-top: 10px; }
+  .share-link-wrap input { flex: 1 1 auto; font-size: .82rem; color: var(--ink-dim); }
+  .share-link-wrap .btn-ghost { flex: 0 0 auto; }
+
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+
+<!-- ============================ SETUP SCREEN ============================ -->
+<main id="setupScreen">
+  <div class="wrap">
+    <span class="eyebrow">Field traffic survey</span>
+    <h1>Lane-Change Counter</h1>
+    <p class="lead">Configure your session, then tap to count vehicles changing lanes.</p>
+
+    <!-- Appears only when the browser offers installation (Android/desktop Chrome) -->
+    <button type="button" class="btn-install hidden" id="installBtn">⬇ Install app on this device (works offline)</button>
+
+    <div class="card">
+      <!-- Shown only when this device opened a shared setup link -->
+      <div class="share-banner hidden" id="shareBanner">
+        <div class="share-banner-title">🔗 Shared session</div>
+        <p>The area, lanes, names and vehicle types are <strong>fixed</strong> so everyone's data matches. Just enter your <strong>name</strong> and pick the <strong>boundary you're watching</strong>, then start.</p>
+        <button type="button" class="edit-setup-btn" id="editSetupBtn">Need to change something? Edit setup</button>
+      </div>
+
+      <h2>Session setup</h2>
+
+      <div class="field">
+        <label for="assessorInput">Assessor name <span class="opt">(optional)</span></label>
+        <input id="assessorInput" type="text" placeholder="e.g. Jane D." autocomplete="name">
+        <p class="hint">Stamped into every row of your CSV and the file name, so pooled data shows who counted what.</p>
+      </div>
+
+      <div class="field">
+        <label for="areaInput">Observation area <span class="req">*</span></label>
+        <textarea id="areaInput" placeholder="e.g. Northbound, between off-ramp sign and overpass"></textarea>
+        <p class="hint">Required. Define the exact section you are observing.</p>
+      </div>
+
+      <div class="field">
+        <label for="lanesInput">Number of lanes</label>
+        <input id="lanesInput" type="number" min="2" step="1" value="3" inputmode="numeric">
+        <p class="hint">Minimum 2. N lanes produce N−1 lane boundaries.</p>
+      </div>
+
+      <div class="field">
+        <span class="field-label">Lane names</span>
+        <div id="laneNamesList"></div>
+        <p class="hint">Auto-named slow → fast (nearside to offside). Tap any name to edit it — these labels appear on the buttons and in your CSV so everyone reads the same thing.</p>
+      </div>
+
+      <div class="field">
+        <span class="field-label">What are you counting?</span>
+        <div class="segment" id="modeSegment">
+          <button type="button" data-mode="single" class="active">
+            One boundary
+            <span class="seg-sub">Two adjacent lanes · best for heavy traffic</span>
+          </button>
+          <button type="button" data-mode="all">
+            All boundaries
+            <span class="seg-sub">Every lane pair · best off-peak</span>
+          </button>
+        </div>
+        <p class="hint">One assessor can struggle to watch every boundary at once. In heavier traffic, focus on a single boundary between two consistent lanes.</p>
+
+        <div class="collapse" id="sepPickerWrap" style="margin-top:14px">
+          <span class="field-label">Which boundary are you watching?</span>
+          <div class="chips" id="sepChips"></div>
+        </div>
+      </div>
+
+      <div class="field">
+        <span class="field-label">Vehicle types</span>
+        <div id="vtList"></div>
+        <button type="button" class="btn-add" id="addVtBtn">+ Add vehicle type</button>
+        <p class="hint">At least one required. Edit a name by tapping it.</p>
+      </div>
+
+      <div class="error" id="setupError"></div>
+      <button type="button" class="btn-primary" id="startBtn">Start counting →</button>
+
+      <!-- Organiser tool: share this exact setup with other assessors -->
+      <div class="share-section" id="shareSection">
+        <div class="share-divider"><span>Counting with more than one assessor?</span></div>
+        <button type="button" class="btn-share" id="copyLinkBtn">🔗 Copy shareable setup link</button>
+        <p class="hint">Sends your assessors an identical, locked setup (same area, lanes, names and vehicle types) plus one shared session ID so all the CSVs merge cleanly. Each assessor just adds their name and picks a different boundary.</p>
+        <div class="share-link-wrap hidden" id="shareLinkWrap">
+          <input id="shareLinkBox" type="text" readonly>
+          <button type="button" class="btn-ghost" id="copyLinkAgainBtn">Copy</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Data-collector notes (Section 8) -->
+    <div class="notes" id="notesPanel">
+      <h3>Data-collector notes</h3>
+      <ul>
+        <li><strong>Before you start:</strong> Define the exact observation area (e.g. a marked road section, between two reference points like a sign and an overpass). Write it clearly in the area field.</li>
+        <li><strong>While counting:</strong> Only record a lane change if the vehicle completes the move <strong>within the defined observation area</strong>. Do <strong>not</strong> count lane changes that happen before or after your section.</li>
+        <li><strong>Direction matters:</strong> Make sure you tap the button for the <strong>correct direction</strong> of movement (e.g. 1→2 vs 2→1). Check the arrow before tapping.</li>
+        <li><strong>Mistake?</strong> Use <strong>"Undo last entry"</strong> immediately to remove the most recent tap. Undo only removes the single latest event, so undo before tapping again.</li>
+        <li><strong>Save often:</strong> Use <strong>"Download CSV"</strong> periodically and at the end of each session so your data is backed up.</li>
+      </ul>
+    </div>
+  </div>
+</main>
+
+<!-- ============================ COUNTING SCREEN ============================ -->
+<main id="countScreen" class="hidden">
+  <!-- Persistent observation-area reminder, pinned to top at all times -->
+  <header class="appbar">
+    <div class="appbar-inner">
+      <div class="eyebrow">Observation area</div>
+      <div class="area-text" id="bannerArea"></div>
+      <div class="mode-line" id="bannerMode"></div>
+    </div>
+  </header>
+
+  <div class="wrap">
+    <div class="totals">
+      <span class="big" id="totalCount">0</span>
+      <span class="lbl">events recorded this session</span>
+    </div>
+
+    <details class="help">
+      <summary>Help &amp; counting notes</summary>
+      <div class="notes" style="margin-top:10px">
+        <ul>
+          <li><strong>While counting:</strong> Only record a lane change completed <strong>within the defined observation area</strong>.</li>
+          <li><strong>Direction matters:</strong> Check the arrow (e.g. 1→2 vs 2→1) before tapping.</li>
+          <li><strong>Mistake?</strong> Tap <strong>"Undo last entry"</strong> immediately — it removes only the single latest event.</li>
+          <li><strong>Save often:</strong> Use <strong>"Download CSV"</strong> periodically so your data is backed up.</li>
+        </ul>
+      </div>
+    </details>
+
+    <div id="separators"></div>
+
+    <div class="sticky-actions">
+      <div class="btn-row">
+        <button type="button" class="btn-undo" id="undoBtn">↩ Undo last entry</button>
+        <button type="button" class="btn-csv" id="csvBtn">⬇ Download CSV</button>
+      </div>
+      <div class="btn-row" style="margin-top:10px">
+        <button type="button" class="btn-danger" id="resetBtn">Reset session</button>
+      </div>
+    </div>
+  </div>
+</main>
+
+<div class="toast" id="toast"></div>
+
+<script>
+"use strict";
+/* ============================================================
+   STATE MODEL
+   ------------------------------------------------------------
+   `state.events` is the SINGLE chronological source of truth.
+   Every counter shown in the UI (per-button, per-separator,
+   grand total) is DERIVED from this array — never tracked
+   separately. Undo simply pops the globally-latest event.
+
+   `countingMode` decides which boundaries are shown:
+     "single" -> only the chosen separator (selectedSeparatorIndex)
+     "all"    -> every separator (laneCount - 1 of them)
+   The recorded events are identical in shape regardless of mode.
+   ============================================================ */
+
+  const STORAGE_KEY = "laneChangeCounter.v2";
+
+  // CSV column order (Section 3 of the brief).
+  const CSV_COLUMNS = [
+    "timestamp_iso", "epoch_ms", "separator", "direction",
+    "lane_from", "lane_to", "vehicle_type", "observation_area",
+    "session_id", "assessor"
+  ];
+
+  const DEFAULT_VEHICLE_TYPES = ["Car", "Motorcycle", "Bus", "Truck", "Other"];
+
+  let state = freshState();
+
+  function freshState() {
+    return {
+      phase: "setup",               // "setup" | "counting"
+      observationArea: "",
+      laneCount: 3,
+      vehicleTypes: DEFAULT_VEHICLE_TYPES.slice(),
+      laneNames: defaultLaneNames(3),
+      countingMode: "single",       // "single" | "all"
+      selectedSeparatorIndex: 0,    // used in single mode (0-based)
+      assessorName: "",             // who is collecting (optional, per device)
+      sharedSetup: false,           // true when opened from a shared setup link
+      sharedUnlocked: false,        // true if the assessor used the edit escape hatch
+      sessionId: "",
+      sessionLabel: "",             // used for CSV filename
+      events: []                    // <-- source of truth
+    };
+  }
+
+  /* ---------- Element references ---------- */
+  const el = (id) => document.getElementById(id);
+  const setupScreen = el("setupScreen");
+  const countScreen = el("countScreen");
+
+  /* ============================================================
+     TIME / ID HELPERS
+     ============================================================ */
+  function pad(n) { return String(n).padStart(2, "0"); }
+
+  // Local ISO 8601 without timezone, e.g. 2026-06-25T14:32:07
+  function localIso(d) {
+    return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate())
+      + "T" + pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds());
+  }
+
+  // Session label e.g. 2026-06-25T14-00 (minute precision, filename-safe)
+  function sessionLabel(d) {
+    return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate())
+      + "T" + pad(d.getHours()) + "-" + pad(d.getMinutes());
+  }
+
+  /* ============================================================
+     SEPARATOR / DIRECTION DEFINITIONS
+     Separator i (0-based) sits between lane (i+1) and lane (i+2).
+     ============================================================ */
+  function separatorLabel(i) { return "Lane " + (i + 1) + " / Lane " + (i + 2); }
+  function dirAB(i) { return (i + 1) + "→" + (i + 2); }   // e.g. 1→2
+  function dirBA(i) { return (i + 2) + "→" + (i + 1); }   // e.g. 2→1
+
+  /* ---- Lane names (slow -> fast, nearside -> offside) ----------
+     Numbers stay the stable backbone (separator/direction columns
+     and CSV are unchanged); names are a human-friendly layer shown
+     on screen and exported as lane_from / lane_to columns. */
+  function defaultLaneNames(n) {
+    if (n <= 1) return ["Lane 1"];
+    if (n === 2) return ["Slow", "Fast"];
+    const names = new Array(n);
+    names[0] = "Slow";
+    names[n - 1] = "Fast";
+    const mids = n - 2;
+    if (mids === 1) {
+      names[1] = "Middle";
+    } else if (mids === 2) {
+      names[1] = "Inner middle";
+      names[2] = "Outer middle";
+    } else {
+      for (let k = 1; k <= mids; k++) names[k] = "Middle " + k;
+    }
+    return names;
+  }
+
+  // Display name for lane i (0-based); falls back to "Lane N" if blank.
+  function laneName(i) {
+    const n = state.laneNames && state.laneNames[i];
+    return (n && String(n).trim()) ? String(n).trim() : ("Lane " + (i + 1));
+  }
+
+  function arraysEqual(a, b) {
+    return Array.isArray(a) && Array.isArray(b) && a.length === b.length
+      && a.every((x, i) => x === b[i]);
+  }
+
+  // Resize lane names to match a new lane count. If the current names are
+  // still the untouched auto-defaults, regenerate fresh defaults (so e.g.
+  // a 2->3 lane bump relabels lane 2 from "Fast" to "Middle"). If the user
+  // has customised them, keep edits and only fill any newly added lanes.
+  function syncLaneNamesToCount(newCount) {
+    const prev = Array.isArray(state.laneNames) ? state.laneNames : [];
+    const pristine = prev.length === 0 || arraysEqual(prev, defaultLaneNames(prev.length));
+    if (pristine) {
+      state.laneNames = defaultLaneNames(newCount);
+    } else {
+      const fresh = defaultLaneNames(newCount);
+      state.laneNames = Array.from({ length: newCount }, (_, i) =>
+        (i < prev.length && prev[i] != null && String(prev[i]).trim()) ? prev[i] : fresh[i]);
+    }
+  }
+
+  /* ============================================================
+     SHARED SETUP LINK
+     ------------------------------------------------------------
+     The organiser configures a session, then shares a link that
+     carries the setup (area, lanes, lane names, vehicle types,
+     mode) AND one shared session id in the URL hash. Assessors who
+     open it get an identical, locked setup — they only add their
+     name and pick which boundary they watch. No backend needed.
+     ============================================================ */
+  function isLocked() { return !!state.sharedSetup && !state.sharedUnlocked; }
+
+  function encodeConfig(cfg) { return encodeURIComponent(JSON.stringify(cfg)); }
+  function decodeConfig(s) { return JSON.parse(decodeURIComponent(s)); }
+
+  // Pull a config object out of a URL hash like "#s=...". null if absent/bad.
+  function readSharedConfigFromHash(hash) {
+    const m = /[#&]s=([^&]+)/.exec(hash || "");
+    if (!m) return null;
+    try {
+      const cfg = decodeConfig(m[1]);
+      return (cfg && typeof cfg === "object" && cfg.sessionId) ? cfg : null;
+    } catch (e) {
+      console.warn("Ignoring unreadable shared-setup link:", e);
+      return null;
+    }
+  }
+
+  // Build a shareable URL from the organiser's current setup. Returns null if
+  // the setup isn't valid yet (and surfaces the reason via the setup error).
+  function buildShareUrl() {
+    const err = validateSetup();
+    showError(err);
+    if (err) return null;
+
+    const lanes = parseInt(el("lanesInput").value, 10);
+    syncLaneNamesToCount(lanes);
+    const names = state.laneNames.map((n, i) => (n && String(n).trim()) ? String(n).trim() : ("Lane " + (i + 1)));
+    const now = new Date();
+    const label = sessionLabel(now);
+    const cfg = {
+      v: 1,
+      observationArea: el("areaInput").value.trim(),
+      laneCount: lanes,
+      laneNames: names,
+      vehicleTypes: state.vehicleTypes.map(s => s.trim()).filter(Boolean),
+      countingMode: state.countingMode,
+      sessionId: "session-" + label,
+      sessionLabel: label
+    };
+    const base = location.href.split("#")[0];
+    return base + "#s=" + encodeConfig(cfg);
+  }
+
+  // Apply an incoming shared config: a fresh, locked session that keeps this
+  // device's own assessor name. Events start empty (each assessor counts solo).
+  function applySharedSetup(cfg) {
+    const keepAssessor = state.assessorName || "";
+    state = freshState();
+    state.assessorName = keepAssessor;
+    state.observationArea = cfg.observationArea || "";
+    state.laneCount = (Number.isFinite(cfg.laneCount) && cfg.laneCount >= 2) ? cfg.laneCount : 2;
+    state.laneNames = Array.isArray(cfg.laneNames) && cfg.laneNames.length
+      ? cfg.laneNames.slice() : defaultLaneNames(state.laneCount);
+    state.vehicleTypes = Array.isArray(cfg.vehicleTypes) && cfg.vehicleTypes.length
+      ? cfg.vehicleTypes.slice() : DEFAULT_VEHICLE_TYPES.slice();
+    state.countingMode = (cfg.countingMode === "all") ? "all" : "single";
+    state.selectedSeparatorIndex = 0;   // each assessor picks their own boundary
+    state.sessionId = cfg.sessionId || "";
+    state.sessionLabel = cfg.sessionLabel || "";
+    state.sharedSetup = true;
+    state.sharedUnlocked = false;
+    state.phase = "setup";
+    if (!Array.isArray(state.laneNames) || state.laneNames.length !== state.laneCount) {
+      syncLaneNamesToCount(state.laneCount);
+    }
+    saveState();
+  }
+
+  // Filename-safe version of an assessor name, e.g. "Jane Doe" -> "Jane-Doe".
+  function slug(s) {
+    return String(s || "").trim().replace(/[^a-z0-9]+/gi, "-").replace(/^-+|-+$/g, "");
+  }
+
+  // Stable, collision-proof key for a (separator, direction, vehicleType)
+  // bucket. JSON encoding keeps it unambiguous even if a vehicle-type name
+  // contains delimiters or punctuation.
+  function bucketKey(sep, dir, vt) { return JSON.stringify([sep, dir, vt]); }
+
+  // Which separator indices does the current mode display?
+  function activeSeparatorIndices() {
+    const sepCount = Math.max(0, state.laneCount - 1);
+    if (state.countingMode === "single") {
+      const idx = Math.min(Math.max(0, state.selectedSeparatorIndex), sepCount - 1);
+      return sepCount === 0 ? [] : [idx];
+    }
+    return Array.from({ length: sepCount }, (_, i) => i);
+  }
+
+  /* ============================================================
+     DERIVE COUNTS FROM EVENTS  (the heart of the data model)
+     ============================================================ */
+  function deriveCounts() {
+    const byBucket = new Map();    // key -> count
+    const bySeparator = new Map(); // separator label -> count
+    for (const ev of state.events) {
+      const k = bucketKey(ev.separator, ev.direction, ev.vehicle_type);
+      byBucket.set(k, (byBucket.get(k) || 0) + 1);
+      bySeparator.set(ev.separator, (bySeparator.get(ev.separator) || 0) + 1);
+    }
+    return { byBucket, bySeparator, total: state.events.length };
+  }
+
+  /* ============================================================
+     PERSISTENCE  (localStorage on every mutation)
+     ============================================================ */
+  function saveState() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch (e) {
+      console.warn("Could not save to localStorage:", e);
+    }
+  }
+
+  function loadState() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return false;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== "object") return false;
+      // Merge defensively so a partial/old payload can't break startup.
+      state = Object.assign(freshState(), parsed);
+      if (!Array.isArray(state.events)) state.events = [];
+      if (!Array.isArray(state.vehicleTypes) || state.vehicleTypes.length === 0) {
+        state.vehicleTypes = DEFAULT_VEHICLE_TYPES.slice();
+      }
+      if (state.countingMode !== "single" && state.countingMode !== "all") {
+        state.countingMode = "single";
+      }
+      // Older saved sessions won't have lane names — build them to match.
+      if (!Array.isArray(state.laneNames) || state.laneNames.length !== state.laneCount) {
+        syncLaneNamesToCount(state.laneCount);
+      }
+      return true;
+    } catch (e) {
+      console.warn("Could not restore from localStorage:", e);
+      return false;
+    }
+  }
+
+  /* ============================================================
+     SETUP SCREEN
+     ============================================================ */
+  function renderVehicleTypeEditor() {
+    const list = el("vtList");
+    list.innerHTML = "";
+    state.vehicleTypes.forEach((name, idx) => {
+      const row = document.createElement("div");
+      row.className = "vt-row";
+
+      const input = document.createElement("input");
+      input.type = "text";
+      input.value = name;
+      input.placeholder = "Vehicle type name";
+      input.disabled = isLocked();
+      input.addEventListener("input", () => {
+        state.vehicleTypes[idx] = input.value;
+        saveState();
+      });
+
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "vt-remove";
+      remove.textContent = "×";
+      remove.setAttribute("aria-label", "Remove vehicle type");
+      if (isLocked()) remove.style.display = "none";
+      remove.addEventListener("click", () => {
+        state.vehicleTypes.splice(idx, 1);
+        if (state.vehicleTypes.length === 0) state.vehicleTypes.push("");
+        saveState();
+        renderVehicleTypeEditor();
+      });
+
+      row.appendChild(input);
+      row.appendChild(remove);
+      list.appendChild(row);
+    });
+  }
+
+  // Render the segmented mode control to match state, and show/hide picker.
+  function renderModeControl() {
+    const seg = el("modeSegment");
+    seg.querySelectorAll("button").forEach((b) => {
+      b.classList.toggle("active", b.dataset.mode === state.countingMode);
+      b.disabled = isLocked();   // mode is fixed for shared sessions
+    });
+    const wrap = el("sepPickerWrap");
+    wrap.classList.toggle("closed", state.countingMode !== "single");
+    if (state.countingMode === "single") renderSeparatorChips();
+  }
+
+  // Apply the shared-session lock to the whole setup screen, and show/hide
+  // the shared banner and the organiser's link-generation section.
+  function renderLockState() {
+    const locked = isLocked();
+    el("areaInput").disabled = locked;
+    el("lanesInput").disabled = locked;
+    el("addVtBtn").classList.toggle("hidden", locked);
+    el("shareBanner").classList.toggle("hidden", !locked);
+    el("shareSection").classList.toggle("hidden", locked);
+    // Re-render dynamic editors so their inputs pick up the locked state.
+    renderVehicleTypeEditor();
+    renderLaneNamesEditor();
+    renderModeControl();
+  }
+
+  // Editable list of lane names (one per lane), numbered for clarity.
+  function renderLaneNamesEditor() {
+    const list = el("laneNamesList");
+    list.innerHTML = "";
+    state.laneNames.forEach((name, i) => {
+      const row = document.createElement("div");
+      row.className = "lane-row";
+
+      const tag = document.createElement("span");
+      tag.className = "lane-tag";
+      tag.textContent = "Lane " + (i + 1);
+
+      const input = document.createElement("input");
+      input.type = "text";
+      input.value = name;
+      input.placeholder = "Lane " + (i + 1) + " name";
+      input.disabled = isLocked();
+      input.addEventListener("input", () => {
+        state.laneNames[i] = input.value;
+        saveState();
+        // Boundary chips read these names — keep them in sync live.
+        if (state.countingMode === "single") renderSeparatorChips();
+      });
+
+      row.appendChild(tag);
+      row.appendChild(input);
+      list.appendChild(row);
+    });
+  }
+
+  // Build one selectable chip per boundary, based on the current lane count.
+  function renderSeparatorChips() {
+    const host = el("sepChips");
+    host.innerHTML = "";
+    const lanes = currentLaneCount();
+    const sepCount = Math.max(0, lanes - 1);
+    // Clamp selection into range if lane count shrank.
+    if (state.selectedSeparatorIndex > sepCount - 1) state.selectedSeparatorIndex = sepCount - 1;
+    if (state.selectedSeparatorIndex < 0) state.selectedSeparatorIndex = 0;
+
+    for (let i = 0; i < sepCount; i++) {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "chip" + (i === state.selectedSeparatorIndex ? " active" : "");
+      chip.textContent = laneName(i) + " ↔ " + laneName(i + 1);
+      chip.addEventListener("click", () => {
+        state.selectedSeparatorIndex = i;
+        saveState();
+        renderSeparatorChips();
+      });
+      host.appendChild(chip);
+    }
+  }
+
+  function currentLaneCount() {
+    const lanes = parseInt(el("lanesInput").value, 10);
+    return Number.isFinite(lanes) && lanes >= 2 ? lanes : 2;
+  }
+
+  function validateSetup() {
+    if (!el("areaInput").value.trim()) {
+      return "Please enter an observation area description before starting.";
+    }
+    const lanes = parseInt(el("lanesInput").value, 10);
+    if (!Number.isFinite(lanes) || lanes < 2) {
+      return "Number of lanes must be a whole number of at least 2.";
+    }
+    const validTypes = state.vehicleTypes.map(s => s.trim()).filter(Boolean);
+    if (validTypes.length === 0) {
+      return "Add at least one vehicle type.";
+    }
+    return ""; // valid
+  }
+
+  function showError(msg) {
+    const box = el("setupError");
+    box.textContent = msg;
+    box.classList.toggle("show", !!msg);
+  }
+
+  function startCounting() {
+    const err = validateSetup();
+    showError(err);
+    if (err) return;
+
+    state.observationArea = el("areaInput").value.trim();
+    state.laneCount = parseInt(el("lanesInput").value, 10);
+    state.vehicleTypes = state.vehicleTypes.map(s => s.trim()).filter(Boolean);
+    state.assessorName = el("assessorInput").value.trim();
+    // Lock lane names to the final lane count, filling any blanks.
+    syncLaneNamesToCount(state.laneCount);
+    state.laneNames = state.laneNames.map((n, i) => (n && String(n).trim()) ? String(n).trim() : ("Lane " + (i + 1)));
+    // Clamp the chosen boundary into the valid range for the final lane count.
+    const sepCount = state.laneCount - 1;
+    state.selectedSeparatorIndex = Math.min(Math.max(0, state.selectedSeparatorIndex), sepCount - 1);
+
+    // Keep a shared session id if one came from a link; otherwise stamp a new one.
+    if (!state.sessionId) {
+      const now = new Date();
+      state.sessionLabel = sessionLabel(now);
+      state.sessionId = "session-" + state.sessionLabel;
+    }
+    state.phase = "counting";
+
+    saveState();
+    showCounting();
+  }
+
+  /* ============================================================
+     COUNTING SCREEN  (dynamic UI generation)
+     ============================================================ */
+  let countEls = new Map();      // bucketKey -> count <span>
+  let subtotalEls = new Map();   // separator label -> subtotal <span>
+
+  function renderBanner() {
+    el("bannerArea").textContent = state.observationArea;
+    const mode = el("bannerMode");
+    mode.innerHTML = "";
+
+    const indices = activeSeparatorIndices();
+    if (state.countingMode === "single") {
+      const i = indices[0] ?? 0;
+      const p = document.createElement("span");
+      p.className = "pill accent";
+      p.textContent = "Watching: " + laneName(i) + " ↔ " + laneName(i + 1);
+      mode.appendChild(p);
+    } else {
+      const p = document.createElement("span");
+      p.className = "pill accent";
+      p.textContent = "All boundaries · " + indices.length + " of " + (state.laneCount) + " lanes";
+      mode.appendChild(p);
+    }
+    if (state.assessorName) {
+      const who = document.createElement("span");
+      who.className = "pill";
+      who.textContent = "Assessor: " + state.assessorName;
+      mode.appendChild(who);
+    }
+    if (state.sharedSetup) {
+      const sh = document.createElement("span");
+      sh.className = "pill";
+      sh.textContent = "Shared session";
+      mode.appendChild(sh);
+    }
+    const note = document.createElement("span");
+    note.textContent = "Only count moves completed within this area.";
+    mode.appendChild(note);
+  }
+
+  function buildCountingUI() {
+    renderBanner();
+
+    const host = el("separators");
+    host.innerHTML = "";
+    countEls = new Map();
+    subtotalEls = new Map();
+
+    const indices = activeSeparatorIndices();
+    const single = indices.length === 1;
+
+    indices.forEach((i) => {
+      const sep = separatorLabel(i);
+
+      const details = document.createElement("details");
+      details.className = "separator";
+      details.open = true;
+
+      const summary = document.createElement("summary");
+      const titleWrap = document.createElement("span");
+      titleWrap.className = "sep-title";
+      if (!single) {
+        const chev = document.createElement("span");
+        chev.className = "chev";
+        chev.textContent = "▶";
+        titleWrap.appendChild(chev);
+      }
+      const title = document.createElement("span");
+      title.className = "sep-name";
+      title.textContent = laneName(i) + " ↔ " + laneName(i + 1);
+      titleWrap.appendChild(title);
+      const titleNum = document.createElement("span");
+      titleNum.className = "sep-num";
+      titleNum.textContent = "Lane " + (i + 1) + " / Lane " + (i + 2);
+      titleWrap.appendChild(titleNum);
+
+      const sub = document.createElement("span");
+      sub.className = "sub";
+      const subVal = document.createElement("span");
+      subVal.textContent = "0";
+      sub.append("subtotal ", subVal);
+      subtotalEls.set(sep, subVal);
+
+      summary.appendChild(titleWrap);
+      summary.appendChild(sub);
+      details.appendChild(summary);
+
+      const body = document.createElement("div");
+      body.className = "sep-body";
+      body.appendChild(buildDirectionBlock(sep, dirAB(i), laneName(i), laneName(i + 1), "ab", "→"));
+      body.appendChild(buildDirectionBlock(sep, dirBA(i), laneName(i + 1), laneName(i), "ba", "←"));
+      details.appendChild(body);
+
+      host.appendChild(details);
+    });
+  }
+
+  function buildDirectionBlock(sep, dir, fromName, toName, cssClass, arrow) {
+    const block = document.createElement("div");
+    block.className = "dir-block " + cssClass;
+
+    const head = document.createElement("div");
+    head.className = "dir-head";
+    const arr = document.createElement("span");
+    arr.className = "arrow";
+    arr.textContent = arrow;
+    const lbl = document.createElement("span");
+    lbl.className = "dir-label";
+    lbl.textContent = fromName + " → " + toName;   // e.g. Slow → Middle
+    const num = document.createElement("span");
+    num.className = "dir-num";
+    num.textContent = dir;                          // e.g. 1→2
+    head.appendChild(arr);
+    head.appendChild(lbl);
+    head.appendChild(num);
+    block.appendChild(head);
+
+    const grid = document.createElement("div");
+    grid.className = "btn-grid";
+
+    state.vehicleTypes.forEach((vt) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "count-btn";
+
+      const count = document.createElement("span");
+      count.className = "vt-count";
+      count.textContent = "0";
+
+      const name = document.createElement("span");
+      name.className = "vt-name";
+      name.textContent = vt;
+
+      btn.appendChild(count);
+      btn.appendChild(name);
+      btn.addEventListener("click", () => {
+        recordEvent(sep, dir, fromName, toName, vt);
+        flash(btn);
+      });
+
+      countEls.set(bucketKey(sep, dir, vt), count);
+      grid.appendChild(btn);
+    });
+
+    block.appendChild(grid);
+    return block;
+  }
+
+  function flash(btn) {
+    btn.classList.remove("flash");
+    // Force reflow so the animation restarts on rapid taps.
+    void btn.offsetWidth;
+    btn.classList.add("flash");
+  }
+
+  // Refresh every displayed count from the event array.
+  function refreshCounts() {
+    const { byBucket, bySeparator, total } = deriveCounts();
+    for (const [key, span] of countEls) {
+      span.textContent = byBucket.get(key) || 0;
+    }
+    for (const [sep, span] of subtotalEls) {
+      span.textContent = bySeparator.get(sep) || 0;
+    }
+    el("totalCount").textContent = total;
+  }
+
+  /* ============================================================
+     RECORD / UNDO
+     ============================================================ */
+  function recordEvent(sep, dir, fromName, toName, vt) {
+    const now = new Date();
+    state.events.push({
+      timestamp_iso: localIso(now),
+      epoch_ms: now.getTime(),
+      separator: sep,
+      direction: dir,
+      lane_from: fromName,
+      lane_to: toName,
+      vehicle_type: vt,
+      observation_area: state.observationArea,
+      session_id: state.sessionId,
+      assessor: state.assessorName
+    });
+    saveState();
+    refreshCounts();
+    if (navigator.vibrate) navigator.vibrate(15);
+  }
+
+  function undoLast() {
+    if (state.events.length === 0) {
+      showToast("Nothing to undo");
+      return;
+    }
+    state.events.pop();           // remove the single globally-latest event
+    saveState();
+    refreshCounts();
+    if (navigator.vibrate) navigator.vibrate([10, 40, 10]);
+    showToast("Removed last entry");
+  }
+
+  /* ============================================================
+     CSV EXPORT  (RFC-4180-style escaping)
+     ============================================================ */
+  function csvEscape(value) {
+    const s = String(value == null ? "" : value);
+    // Quote if the field contains a comma, double-quote, CR or LF.
+    if (/[",\r\n]/.test(s)) {
+      return '"' + s.replace(/"/g, '""') + '"';
+    }
+    return s;
+  }
+
+  function buildCsv() {
+    const lines = [];
+    lines.push(CSV_COLUMNS.join(","));
+    for (const ev of state.events) {
+      lines.push(CSV_COLUMNS.map(col => csvEscape(ev[col])).join(","));
+    }
+    return lines.join("\r\n");
+  }
+
+  function csvFilename() {
+    const label = state.sessionLabel || sessionLabel(new Date());
+    const who = slug(state.assessorName);
+    return "lane_changes_" + label + (who ? "_" + who : "") + ".csv";
+  }
+
+  async function exportCsv() {
+    if (state.events.length === 0) {
+      showToast("No data to export yet");
+      return;
+    }
+    const csv = buildCsv();
+    const filename = csvFilename();
+    // Prepend UTF-8 BOM so Excel reads accents/symbols correctly.
+    const blob = new Blob(["﻿" + csv], { type: "text/csv;charset=utf-8" });
+
+    // Prefer Web Share API with a file, if supported.
+    try {
+      if (navigator.canShare) {
+        const file = new File([blob], filename, { type: "text/csv" });
+        if (navigator.canShare({ files: [file] })) {
+          await navigator.share({ files: [file], title: "Lane-change data", text: filename });
+          return;
+        }
+      }
+    } catch (e) {
+      if (e && e.name === "AbortError") return; // user cancelled the share sheet
+      console.warn("Web Share failed, falling back to download:", e);
+    }
+
+    downloadBlob(blob, filename);
+  }
+
+  function downloadBlob(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  /* ============================================================
+     RESET
+     ============================================================ */
+  function resetSession() {
+    const ok = window.confirm(
+      "Reset session?\n\nThis clears all counts and the event history and returns to setup. " +
+      "Any unsaved data will be permanently lost. Make sure you have downloaded your CSV first."
+    );
+    if (!ok) return;
+    const keepAssessor = state.assessorName || "";
+    state = freshState();
+    state.assessorName = keepAssessor;  // the device's assessor persists across sessions
+    saveState();
+    // Drop any shared-link hash so it doesn't re-apply on the next load.
+    try { history.replaceState(null, "", location.pathname + location.search); } catch (e) {}
+    el("areaInput").value = "";
+    el("lanesInput").value = "3";
+    el("assessorInput").value = keepAssessor;
+    el("shareLinkWrap").classList.add("hidden");
+    renderLockState();
+    showError("");
+    showSetup();
+  }
+
+  /* ============================================================
+     SCREEN SWITCHING
+     ============================================================ */
+  function showSetup() {
+    state.phase = "setup";
+    setupScreen.classList.remove("hidden");
+    countScreen.classList.add("hidden");
+    window.scrollTo(0, 0);
+  }
+
+  function showCounting() {
+    buildCountingUI();
+    refreshCounts();
+    setupScreen.classList.add("hidden");
+    countScreen.classList.remove("hidden");
+    window.scrollTo(0, 0);
+  }
+
+  /* ============================================================
+     TOAST
+     ============================================================ */
+  let toastTimer = null;
+  function showToast(msg) {
+    const t = el("toast");
+    t.textContent = msg;
+    t.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.classList.remove("show"), 1400);
+  }
+
+  // Copy to clipboard with a graceful fallback to manual selection.
+  function copyText(text, okMsg) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(
+        () => showToast(okMsg),
+        () => showToast("Couldn't auto-copy — select the link and copy it")
+      );
+    } else {
+      showToast("Select the link below and copy it");
+    }
+  }
+
+  /* ============================================================
+     INIT
+     ============================================================ */
+  function hydrateSetupInputs() {
+    el("areaInput").value = state.observationArea || "";
+    el("lanesInput").value = state.laneCount || 3;
+    el("assessorInput").value = state.assessorName || "";
+    renderLockState();   // renders the vehicle/lane/mode editors with lock applied
+  }
+
+  function init() {
+    const linkCfg = readSharedConfigFromHash(location.hash);
+    loadState();
+
+    // If the page was opened from a shared setup link, decide how to apply it.
+    if (linkCfg) {
+      if (state.sessionId === linkCfg.sessionId) {
+        // Already part of this shared session locally — keep our data, just
+        // make sure the shared flag is set so the lock/labels show correctly.
+        state.sharedSetup = true;
+      } else {
+        const unsaved = state.phase === "counting" && Array.isArray(state.events) && state.events.length > 0;
+        const proceed = !unsaved || window.confirm(
+          "Open this shared session?\n\nIt starts a new session and clears your current unsaved counts (" +
+          state.events.length + "). Download your CSV first if you need that data."
+        );
+        if (proceed) applySharedSetup(linkCfg);
+      }
+    }
+
+    hydrateSetupInputs();
+
+    el("addVtBtn").addEventListener("click", () => {
+      if (isLocked()) return;
+      state.vehicleTypes.push("");
+      saveState();
+      renderVehicleTypeEditor();
+    });
+
+    el("modeSegment").addEventListener("click", (e) => {
+      if (isLocked()) return;
+      const btn = e.target.closest("button[data-mode]");
+      if (!btn) return;
+      state.countingMode = btn.dataset.mode;
+      saveState();
+      renderModeControl();
+    });
+
+    el("assessorInput").addEventListener("input", () => {
+      state.assessorName = el("assessorInput").value;
+      saveState();
+    });
+
+    el("copyLinkBtn").addEventListener("click", () => {
+      const url = buildShareUrl();
+      if (!url) return;
+      el("shareLinkBox").value = url;
+      el("shareLinkWrap").classList.remove("hidden");
+      copyText(url, "Setup link copied — send it to your assessors");
+    });
+
+    el("copyLinkAgainBtn").addEventListener("click", () => {
+      el("shareLinkBox").select();
+      copyText(el("shareLinkBox").value, "Link copied");
+    });
+
+    el("editSetupBtn").addEventListener("click", () => {
+      state.sharedUnlocked = true;
+      saveState();
+      renderLockState();
+      showToast("Setup unlocked — note your data may no longer match the shared session");
+    });
+
+    el("lanesInput").addEventListener("input", () => {
+      const lanes = parseInt(el("lanesInput").value, 10);
+      if (!Number.isFinite(lanes) || lanes < 2) return; // ignore transient/invalid input
+      if (lanes !== state.laneNames.length) {
+        syncLaneNamesToCount(lanes);
+        renderLaneNamesEditor();
+      }
+      state.laneCount = lanes;
+      saveState();
+      if (state.countingMode === "single") renderSeparatorChips();
+    });
+
+    el("startBtn").addEventListener("click", startCounting);
+    el("undoBtn").addEventListener("click", undoLast);
+    el("csvBtn").addEventListener("click", exportCsv);
+    el("resetBtn").addEventListener("click", resetSession);
+
+    if (state.phase === "counting") {
+      showCounting();
+    } else {
+      showSetup();
+    }
+
+    // Register the service worker so the app works offline once loaded.
+    // Guarded so non-secure contexts / unsupported browsers just skip it.
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("sw.js").catch((e) => {
+        console.warn("Service worker registration failed (app still works online):", e);
+      });
+    }
+
+    // "Install app" affordance (Android/desktop Chrome). iOS users install via
+    // the browser Share menu → "Add to Home Screen", which needs no button.
+    let deferredPrompt = null;
+    window.addEventListener("beforeinstallprompt", (e) => {
+      e.preventDefault();
+      deferredPrompt = e;
+      el("installBtn").classList.remove("hidden");
+    });
+    el("installBtn").addEventListener("click", async () => {
+      if (!deferredPrompt) return;
+      deferredPrompt.prompt();
+      try { await deferredPrompt.userChoice; } catch (e) {}
+      deferredPrompt = null;
+      el("installBtn").classList.add("hidden");
+    });
+    window.addEventListener("appinstalled", () => {
+      el("installBtn").classList.add("hidden");
+      showToast("App installed");
+    });
+  }
+
+  // Expose a few internals for self-testing (harmless in the browser).
+  window.__lcc = {
+    csvEscape, buildCsv, deriveCounts, saveState, loadState,
+    activeSeparatorIndices, defaultLaneNames, syncLaneNamesToCount,
+    encodeConfig, decodeConfig, readSharedConfigFromHash, applySharedSetup,
+    csvFilename, slug, isLocked, get state() { return state; }
+  };
+
+  document.addEventListener("DOMContentLoaded", init);
+</script>
+</body>
+</html>
